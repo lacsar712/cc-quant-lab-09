@@ -30,7 +30,28 @@ def dismiss_alert(conn, alert_id: int) -> bool:
     return cur.rowcount > 0
 
 
-def check_order_guard(conn, symbol_id: int, offset: str, lots: int, open_lots: int) -> dict:
+def check_order_guard(
+    conn, symbol_id: int, offset: str, lots: int, open_lots: int, rule_fp: str | None = None
+) -> dict:
+    # 换版闸：开平单必须绑定现行规则指纹，旧口径一律拒回刷
+    现行指纹 = rule_svc.current_fingerprint(conn)
+    if 现行指纹:
+        if not rule_fp:
+            return {
+                "ok": False,
+                "stale": True,
+                "message": "下单未绑定规则指纹，口径无法核对，请刷新规则台后重试",
+            }
+        if rule_fp != 现行指纹:
+            现版 = rule_svc.current_version(conn) or {}
+            return {
+                "ok": False,
+                "stale": True,
+                "message": (
+                    f"规则口径已换版（现行键版 {现版.get('版本号', '?')}），"
+                    "旧口径开平拒，请刷新后重试"
+                ),
+            }
     max_lots = int(rule_svc.get_rule(conn, "max_lots", str(Config.MAX_POSITION_LOTS)))
     if offset == "开" and open_lots + lots > max_lots:
         return {

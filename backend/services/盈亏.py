@@ -5,10 +5,12 @@ from datetime import date
 
 from app.db import rows_to_list
 
+from services import 规则 as rule_svc
+
 
 def list_daily_pnl(conn, limit: int = 60) -> list[dict]:
     cur = conn.execute(
-        """SELECT id, 交易日, 实现盈亏, 浮动盈亏, 手续费合计, 净盈亏, 收盘权益, 生成时刻
+        """SELECT id, 交易日, 实现盈亏, 浮动盈亏, 手续费合计, 净盈亏, 收盘权益, 规则指纹, 生成时刻
            FROM 盈亏日结 ORDER BY 交易日 DESC LIMIT ?""",
         (limit,),
     )
@@ -36,18 +38,19 @@ def generate_daily_settlement(conn, trade_day: str | None = None) -> dict:
     ).fetchone()
     base = float(last_eq["收盘权益"]) if last_eq else 1_000_000.0
     close_eq = round(base + net, 2)
+    指纹 = rule_svc.current_fingerprint(conn)  # 日结账册冻在现行键版
     exists = conn.execute("SELECT id FROM 盈亏日结 WHERE 交易日=?", (day,)).fetchone()
     if exists:
         conn.execute(
             """UPDATE 盈亏日结 SET 实现盈亏=?, 浮动盈亏=?, 手续费合计=?, 净盈亏=?, 收盘权益=?,
-               生成时刻=datetime('now') WHERE 交易日=?""",
-            (realized, floating, fees, net, close_eq, day),
+               规则指纹=?, 生成时刻=datetime('now') WHERE 交易日=?""",
+            (realized, floating, fees, net, close_eq, 指纹, day),
         )
     else:
         conn.execute(
-            """INSERT INTO 盈亏日结 (交易日, 实现盈亏, 浮动盈亏, 手续费合计, 净盈亏, 收盘权益)
-               VALUES (?,?,?,?,?,?)""",
-            (day, realized, floating, fees, net, close_eq),
+            """INSERT INTO 盈亏日结 (交易日, 实现盈亏, 浮动盈亏, 手续费合计, 净盈亏, 收盘权益, 规则指纹)
+               VALUES (?,?,?,?,?,?,?)""",
+            (day, realized, floating, fees, net, close_eq, 指纹),
         )
     row = conn.execute("SELECT * FROM 盈亏日结 WHERE 交易日=?", (day,)).fetchone()
     return {k: row[k] for k in row.keys()}

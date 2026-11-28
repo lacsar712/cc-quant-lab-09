@@ -28,7 +28,7 @@ export const SimbookPanel = {
     </table>
     <h3>成交</h3>
     <table class="data-table">
-      <thead><tr><th>时间</th><th>品种</th><th>方向</th><th>开平</th><th>手数</th><th>价</th><th>手续费</th><th>回执</th></tr></thead>
+      <thead><tr><th>时间</th><th>品种</th><th>方向</th><th>开平</th><th>手数</th><th>价</th><th>手续费</th><th>回执</th><th>规则指纹</th></tr></thead>
       <tbody>
         <tr v-for="t in trades" :key="t.id">
           <td>{{ t.成交时间 }}</td>
@@ -39,6 +39,7 @@ export const SimbookPanel = {
           <td class="num">{{ fmt(t.成交价) }}</td>
           <td class="num">{{ fmt(t.手续费) }}</td>
           <td class="num">{{ t.回执号 }}</td>
+          <td class="num">{{ t.规则指纹 || '—' }}</td>
         </tr>
       </tbody>
     </table>

@@ -112,6 +112,12 @@ export const api = {
       })
     );
   },
+  async ruleVersions() {
+    return parseJson(await fetch("/api/rules/versions"));
+  },
+  async verifyRules() {
+    return parseJson(await fetch("/api/rules/verify"));
+  },
   async logout() {
     await fetch("/api/logout", { method: "POST" });
     window.location.href = "/login";

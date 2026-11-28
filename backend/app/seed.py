@@ -96,6 +96,10 @@ def seed_database(db_path: str | None = None) -> dict:
                 rules,
             )
             summary["rules"] = len(rules)
+        from services import 规则 as rule_svc
+
+        if rule_svc.ensure_sealed(conn):
+            summary["sealed"] = True
         if conn.execute("SELECT COUNT(*) c FROM K线").fetchone()["c"] == 0:
             bars = _load_fixture_klines() + _synthetic_bars()
             if not bars:

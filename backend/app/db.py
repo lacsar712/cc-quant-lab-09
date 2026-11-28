@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS 回测批次 (
     状态 TEXT NOT NULL DEFAULT '排队',
     胜率 REAL,
     最大回撤 REAL,
+    规则指纹 TEXT NOT NULL DEFAULT '',
     运行时刻 TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (策略_id) REFERENCES 策略(id),
     FOREIGN KEY (品种_id) REFERENCES 品种(id)
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS 仿真成交 (
     手续费 REAL NOT NULL DEFAULT 0,
     成交时间 TEXT NOT NULL DEFAULT (datetime('now')),
     回执号 TEXT NOT NULL UNIQUE,
+    规则指纹 TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (品种_id) REFERENCES 品种(id)
 );
 
@@ -121,14 +123,29 @@ CREATE TABLE IF NOT EXISTS 盈亏日结 (
     手续费合计 REAL NOT NULL DEFAULT 0,
     净盈亏 REAL NOT NULL DEFAULT 0,
     收盘权益 REAL NOT NULL,
+    规则指纹 TEXT NOT NULL DEFAULT '',
     生成时刻 TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS 规则版本册 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    版本号 TEXT NOT NULL UNIQUE,
+    指纹 TEXT NOT NULL,
+    状态 TEXT NOT NULL DEFAULT '影沉',
+    票据 TEXT NOT NULL DEFAULT '',
+    说明 TEXT,
+    切换时间 TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS 规则键值 (
-    键 TEXT PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    版本_id INTEGER NOT NULL DEFAULT 0,
+    键 TEXT NOT NULL,
     值 TEXT NOT NULL,
     说明 TEXT,
-    更新时间 TEXT NOT NULL DEFAULT (datetime('now'))
+    票据 TEXT NOT NULL DEFAULT '',
+    更新时间 TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (版本_id, 键)
 );
 """
 
@@ -139,7 +156,38 @@ def connect(db_path: str | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
+
+
+def _has_column(conn, table: str, col: str) -> bool:
+    return any(r["name"] == col for r in conn.execute(f"PRAGMA table_info({table})"))
+
+
+def _migrate(conn) -> None:
+    """老库升级：键值分册重建，成交/批次/日结补规则指纹列。"""
+    if not _has_column(conn, "规则键值", "版本_id"):
+        conn.execute("ALTER TABLE 规则键值 RENAME TO 规则键值_旧")
+        conn.execute(
+            """CREATE TABLE 规则键值 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                版本_id INTEGER NOT NULL DEFAULT 0,
+                键 TEXT NOT NULL,
+                值 TEXT NOT NULL,
+                说明 TEXT,
+                票据 TEXT NOT NULL DEFAULT '',
+                更新时间 TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE (版本_id, 键)
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO 规则键值 (版本_id, 键, 值, 说明, 票据, 更新时间)
+               SELECT 0, 键, 值, 说明, '', 更新时间 FROM 规则键值_旧"""
+        )
+        conn.execute("DROP TABLE 规则键值_旧")
+    for table in ("仿真成交", "回测批次", "盈亏日结"):
+        if not _has_column(conn, table, "规则指纹"):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN 规则指纹 TEXT NOT NULL DEFAULT ''")
 
 
 @contextmanager
@@ -158,6 +206,7 @@ def get_db(db_path: str | None = None):
 def init_db(db_path: str | None = None) -> None:
     with get_db(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate(conn)
 
 
 def row_to_dict(row: sqlite3.Row | None):

@@ -15,7 +15,7 @@ export const PnlPanel = {
     <button :disabled="settling" @click="settle">生成当日日结</button>
     <table class="data-table" style="margin-top:0.75rem">
       <thead>
-        <tr><th>交易日</th><th>实现盈亏</th><th>浮动盈亏</th><th>手续费</th><th>净盈亏</th><th>收盘权益</th></tr>
+        <tr><th>交易日</th><th>实现盈亏</th><th>浮动盈亏</th><th>手续费</th><th>净盈亏</th><th>收盘权益</th><th>规则指纹</th></tr>
       </thead>
       <tbody>
         <tr v-for="r in rows" :key="r.id">
@@ -25,6 +25,7 @@ export const PnlPanel = {
           <td class="num">{{ fmt(r.手续费合计) }}</td>
           <td class="num">{{ fmt(r.净盈亏) }}</td>
           <td class="num">{{ fmt(r.收盘权益) }}</td>
+          <td class="num">{{ r.规则指纹 || '—' }}</td>
         </tr>
       </tbody>
     </table>

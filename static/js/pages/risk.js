@@ -3,7 +3,7 @@ import { api } from "../api.js";
 export const RiskPanel = {
   name: "RiskPanel",
   data() {
-    return { alerts: [], scanning: false };
+    return { alerts: [], scanning: false, caliber: "" };
   },
   async mounted() {
     await this.load();
@@ -11,6 +11,10 @@ export const RiskPanel = {
   template: `
   <section>
     <h2>风控尺</h2>
+    <div class="stat-card" style="margin-bottom:0.75rem">
+      <div class="label">现行拦截口径（只读生效键版）</div>
+      <div class="num">{{ caliber || '未取到键版' }}</div>
+    </div>
     <div class="sim-bar">
       <button :disabled="scanning" @click="scan">扫描组合风险</button>
     </div>
@@ -32,6 +36,8 @@ export const RiskPanel = {
     async load() {
       const data = await api.alerts();
       this.alerts = data.items || [];
+      const rl = await api.rules();
+      this.caliber = rl.口径 || "";
     },
     async dismiss(id) {
       await api.dismissAlert(id);

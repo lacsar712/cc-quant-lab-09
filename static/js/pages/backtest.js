@@ -27,7 +27,7 @@ export const BacktestPanel = {
     </div>
     <table class="data-table" style="margin-top:0.75rem">
       <thead>
-        <tr><th>批次号</th><th>策略</th><th>品种</th><th>起始</th><th>结束</th><th>胜率</th><th>回撤</th><th></th></tr>
+        <tr><th>批次号</th><th>策略</th><th>品种</th><th>起始</th><th>结束</th><th>胜率</th><th>回撤</th><th>规则指纹</th><th></th></tr>
       </thead>
       <tbody>
         <tr v-for="b in batches" :key="b.id">
@@ -38,6 +38,7 @@ export const BacktestPanel = {
           <td class="num">{{ fmt(b.结束资金) }}</td>
           <td class="num">{{ pct(b.胜率) }}</td>
           <td class="num">{{ pct(b.最大回撤) }}</td>
+          <td class="num">{{ b.规则指纹 || '—' }}</td>
           <td><button @click="loadCurve(b.id)">曲线</button></td>
         </tr>
       </tbody>

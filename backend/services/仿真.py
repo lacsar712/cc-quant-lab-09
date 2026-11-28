@@ -30,7 +30,7 @@ def list_positions(conn) -> list[dict]:
 def list_trades(conn, limit: int = 80) -> list[dict]:
     cur = conn.execute(
         """SELECT t.id, t.品种_id, t.方向, t.开平, t.手数, t.成交价, t.手续费, t.成交时间, t.回执号,
-                  s.代码
+                  t.规则指纹, s.代码
            FROM 仿真成交 t
            JOIN 品种 s ON s.id = t.品种_id
            ORDER BY t.id DESC LIMIT ?""",
@@ -57,6 +57,7 @@ def simulate_order(
     offset: str,
     lots: int,
     price: float | None = None,
+    rule_fp: str | None = None,
 ) -> dict:
     sym = sym_svc.get_symbol(conn, symbol_id)
     if not sym:
@@ -66,59 +67,75 @@ def simulate_order(
         return {"ok": False, "error": "手数须为正整数"}
     direction = direction if direction in ("多", "空") else "多"
     offset = offset if offset in ("开", "平") else "开"
-    px = float(price) if price else _last_price(conn, symbol_id)
-    slip = int(rule_svc.get_rule(conn, "slippage_ticks", "2"))
-    px += sym["最小跳动"] * slip * (1 if direction == "多" else -1)
-    open_lots = conn.execute(
-        "SELECT COALESCE(SUM(手数),0) c FROM 仿真仓位 WHERE 品种_id=? AND 状态='持仓'",
-        (symbol_id,),
-    ).fetchone()["c"]
-    guard = risk_svc.check_order_guard(conn, symbol_id, offset, lots, open_lots)
-    if not guard.get("ok"):
-        risk_svc.raise_alert(
-            conn,
-            "拦截",
-            "下单超额",
-            guard.get("message", "风控拒绝"),
-            f"品种 {sym['代码']} 请求 {offset}{lots}手",
+    # 规锁临界区：验指纹、读口径、写成交一条链串行，改规并打不互盖
+    with rule_svc.规则锁:
+        conn.commit()  # 清掉本连接未决事务，锁内读最新快照
+        px = float(price) if price else _last_price(conn, symbol_id)
+        slip = int(rule_svc.get_rule(conn, "slippage_ticks", "2"))
+        px += sym["最小跳动"] * slip * (1 if direction == "多" else -1)
+        open_lots = conn.execute(
+            "SELECT COALESCE(SUM(手数),0) c FROM 仿真仓位 WHERE 品种_id=? AND 状态='持仓'",
+            (symbol_id,),
+        ).fetchone()["c"]
+        guard = risk_svc.check_order_guard(
+            conn, symbol_id, offset, lots, open_lots, rule_fp=rule_fp
         )
-        return {"ok": False, "error": guard.get("message"), "risk": True}
-    comm_rate = float(rule_svc.get_rule(conn, "commission_rate", "0.00015"))
-    fee = round(px * lots * sym["合约乘数"] * comm_rate, 2)
-    ticket = _ticket()
-    conn.execute(
-        """INSERT INTO 仿真成交 (品种_id, 方向, 开平, 手数, 成交价, 手续费, 回执号)
-           VALUES (?,?,?,?,?,?,?)""",
-        (symbol_id, direction, offset, lots, round(px, 4), fee, ticket),
-    )
-    if offset == "开":
+        if not guard.get("ok"):
+            stale = bool(guard.get("stale"))
+            risk_svc.raise_alert(
+                conn,
+                "拦截",
+                "规则换版" if stale else "下单超额",
+                guard.get("message", "风控拒绝"),
+                f"品种 {sym['代码']} 请求 {offset}{lots}手",
+            )
+            conn.commit()
+            return {
+                "ok": False,
+                "error": guard.get("message"),
+                "risk": True,
+                "stale": stale,
+            }
+        指纹 = rule_svc.current_fingerprint(conn)
+        comm_rate = float(rule_svc.get_rule(conn, "commission_rate", "0.00015"))
+        fee = round(px * lots * sym["合约乘数"] * comm_rate, 2)
+        ticket = _ticket()
         conn.execute(
-            """INSERT INTO 仿真仓位 (品种_id, 方向, 手数, 开仓价, 浮盈, 状态)
-               VALUES (?,?,?,?,0,'持仓')""",
-            (symbol_id, direction, lots, round(px, 4)),
+            """INSERT INTO 仿真成交 (品种_id, 方向, 开平, 手数, 成交价, 手续费, 回执号, 规则指纹)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (symbol_id, direction, offset, lots, round(px, 4), fee, ticket, 指纹),
         )
-    else:
-        pos = conn.execute(
-            """SELECT id, 手数, 开仓价 FROM 仿真仓位
-               WHERE 品种_id=? AND 方向=? AND 状态='持仓' ORDER BY id LIMIT 1""",
-            (symbol_id, direction),
-        ).fetchone()
-        if not pos:
-            return {"ok": False, "error": "无可平仓位"}
-        pl = (px - pos["开仓价"]) * lots * sym["合约乘数"]
-        if direction == "空":
-            pl = -pl
-        conn.execute("UPDATE 仿真仓位 SET 状态='已平', 浮盈=? WHERE id=?", (round(pl, 2), pos["id"]))
-    return {
-        "ok": True,
-        "ticket": ticket,
-        "price": round(px, 4),
-        "fee": fee,
-        "symbol": sym["代码"],
-        "direction": direction,
-        "offset": offset,
-        "lots": lots,
-    }
+        if offset == "开":
+            conn.execute(
+                """INSERT INTO 仿真仓位 (品种_id, 方向, 手数, 开仓价, 浮盈, 状态)
+                   VALUES (?,?,?,?,0,'持仓')""",
+                (symbol_id, direction, lots, round(px, 4)),
+            )
+        else:
+            pos = conn.execute(
+                """SELECT id, 手数, 开仓价 FROM 仿真仓位
+                   WHERE 品种_id=? AND 方向=? AND 状态='持仓' ORDER BY id LIMIT 1""",
+                (symbol_id, direction),
+            ).fetchone()
+            if not pos:
+                conn.commit()
+                return {"ok": False, "error": "无可平仓位"}
+            pl = (px - pos["开仓价"]) * lots * sym["合约乘数"]
+            if direction == "空":
+                pl = -pl
+            conn.execute("UPDATE 仿真仓位 SET 状态='已平', 浮盈=? WHERE id=?", (round(pl, 2), pos["id"]))
+        conn.commit()
+        return {
+            "ok": True,
+            "ticket": ticket,
+            "price": round(px, 4),
+            "fee": fee,
+            "symbol": sym["代码"],
+            "direction": direction,
+            "offset": offset,
+            "lots": lots,
+            "规则指纹": 指纹,
+        }
 
 
 def refresh_floating_pnl(conn) -> int:

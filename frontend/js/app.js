@@ -45,6 +45,8 @@ const App = {
       activity: [],
       toast: "",
       sim: { direction: "多", offset: "开", lots: 1, price: "" },
+      ruleFp: "",
+      ruleCaliber: "",
       loadingKline: false,
       lastBatchEquity: [],
     };
@@ -93,13 +95,14 @@ const App = {
       this.route = item.key;
     },
     async bootstrap() {
-      const [tree, strat, ov, pos, tr, al] = await Promise.all([
+      const [tree, strat, ov, pos, tr, al, rl] = await Promise.all([
         api.symbolTree(),
         api.strategies(),
         api.overview(),
         api.positions(),
         api.trades(),
         api.alerts(),
+        api.rules(),
       ]);
       this.tree = tree.tree || [];
       this.strategies = strat.items || [];
@@ -108,6 +111,8 @@ const App = {
       this.positions = pos.items || [];
       this.trades = tr.items || [];
       this.alerts = al.items || [];
+      this.ruleFp = rl.指纹 || "";
+      this.ruleCaliber = rl.口径 || "";
       if (!this.selectedSymbol && this.strategies.length) {
         this.selectedStrategy = this.strategies[0].id;
       }
@@ -169,13 +174,19 @@ const App = {
           direction: this.sim.direction,
           offset: this.sim.offset,
           lots: this.sim.lots,
+          rule_fingerprint: this.ruleFp,
         };
         if (this.sim.price) {
           payload.price = Number(this.sim.price);
         }
         const res = await api.simOrder(payload);
         if (res.ok) {
-          this.toast = `成交 ${res.ticket} @ ${res.price}`;
+          this.toast = `成交 ${res.ticket} @ ${res.price}（指纹 ${res.规则指纹}）`;
+        } else if (res.stale) {
+          const rl = await api.rules();
+          this.ruleFp = rl.指纹 || "";
+          this.ruleCaliber = rl.口径 || "";
+          this.toast = `${res.error}，已回刷键版 ${this.ruleFp}，请重试`;
         } else {
           this.toast = res.error || "下单失败";
         }
@@ -258,6 +269,7 @@ const App = {
           <label>限价<input class="num" v-model="sim.price" placeholder="空=市价"/></label>
           <button @click="submitSim">仿真下单</button>
         </div>
+        <p class="num" style="font-size:0.78rem">下单绑定规则指纹：{{ ruleFp || '未取到键版' }}（{{ ruleCaliber }}）</p>
         <p v-if="toast" class="num" style="color:var(--green)">{{ toast }}</p>
       </main>
       <aside class="col">

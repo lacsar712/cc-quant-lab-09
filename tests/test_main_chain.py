@@ -32,9 +32,24 @@ async def test_main_chain_backtest_and_sim(client):
         "/api/sim/order",
         json={"symbol_id": sid, "direction": "多", "offset": "开", "lots": 1},
     )
+    assert order.status_code == 400  # 未绑规则指纹的旧客户端一律拒回刷
+    rules = await client.get("/api/rules")
+    fp = (await rules.get_json()).get("指纹")
+    assert fp
+    order = await client.post(
+        "/api/sim/order",
+        json={
+            "symbol_id": sid,
+            "direction": "多",
+            "offset": "开",
+            "lots": 1,
+            "rule_fingerprint": fp,
+        },
+    )
     assert order.status_code == 200
     oj = await order.get_json()
     assert oj.get("ok") is True
+    assert oj.get("规则指纹") == fp
     settle = await client.post("/api/pnl/settle", json={})
     assert settle.status_code == 200
     pnl = await settle.get_json()

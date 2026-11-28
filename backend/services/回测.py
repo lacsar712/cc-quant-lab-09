@@ -9,6 +9,7 @@ from app.db import rows_to_list
 
 from services import 品种 as sym_svc
 from services import 策略 as strat_svc
+from services import 规则 as rule_svc
 
 
 def _batch_code() -> str:
@@ -18,7 +19,7 @@ def _batch_code() -> str:
 def list_batches(conn) -> list[dict]:
     cur = conn.execute(
         """SELECT b.id, b.批次号, b.策略_id, b.品种_id, b.起始资金, b.结束资金,
-                  b.状态, b.胜率, b.最大回撤, b.运行时刻,
+                  b.状态, b.胜率, b.最大回撤, b.规则指纹, b.运行时刻,
                   s.名称 AS 策略名, p.代码 AS 品种代码
            FROM 回测批次 b
            JOIN 策略 s ON s.id = b.策略_id
@@ -37,11 +38,12 @@ def run_backtest_batch(conn, strategy_id: int, symbol_id: int, capital: float | 
     if len(bars) < 10:
         return {"ok": False, "error": "K线样本不足，请先装载品种"}
     start_cap = float(capital or Config.DEFAULT_CAPITAL)
+    指纹 = rule_svc.current_fingerprint(conn)  # 回测参数引用与现行键版同版
     code = _batch_code()
     conn.execute(
-        """INSERT INTO 回测批次 (批次号, 策略_id, 品种_id, 起始资金, 状态)
-           VALUES (?,?,?,?, '运行中')""",
-        (code, strategy_id, symbol_id, start_cap),
+        """INSERT INTO 回测批次 (批次号, 策略_id, 品种_id, 起始资金, 状态, 规则指纹)
+           VALUES (?,?,?,?, '运行中', ?)""",
+        (code, strategy_id, symbol_id, start_cap, 指纹),
     )
     bid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     equity = start_cap
@@ -84,6 +86,7 @@ def run_backtest_batch(conn, strategy_id: int, symbol_id: int, capital: float | 
         "end_capital": round(equity, 2),
         "win_rate": round(win_rate, 4),
         "max_drawdown": round(max_dd, 4),
+        "规则指纹": 指纹,
     }
 
 

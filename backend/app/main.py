@@ -302,7 +302,13 @@ async def api_sim_order():
     price = body.get("price")
     with get_db() as conn:
         result = sim_svc.simulate_order(
-            conn, int(body["symbol_id"]), direction, offset, lots, price
+            conn,
+            int(body["symbol_id"]),
+            direction,
+            offset,
+            lots,
+            price,
+            rule_fp=body.get("rule_fingerprint"),
         )
     code = 400 if not result.get("ok") else 200
     return jsonify(result), code
@@ -365,7 +371,14 @@ async def api_rules():
     if gate:
         return gate
     with get_db() as conn:
-        return jsonify({"items": rule_svc.list_rules(conn)})
+        return jsonify(
+            {
+                "items": rule_svc.list_rules(conn),
+                "版本": rule_svc.current_version(conn),
+                "指纹": rule_svc.current_fingerprint(conn),
+                "口径": rule_svc.口径说明(conn),
+            }
+        )
 
 
 @app.put("/api/rules/<key>")
@@ -380,6 +393,38 @@ async def api_rule_put(key: str):
     with get_db() as conn:
         item = rule_svc.upsert_rule(conn, key, body["value"], body.get("note", ""))
     return jsonify(item)
+
+
+@app.post("/api/rules/switch")
+async def api_rules_switch():
+    gate = _auth_json()
+    if gate:
+        return gate
+    body = await request.get_json(force=True, silent=True) or {}
+    changes = body.get("changes")
+    if not isinstance(changes, dict) or not changes:
+        return jsonify({"error": "缺少字段 changes（换版键集合）"}), 400
+    with get_db() as conn:
+        version = rule_svc.switch_version(conn, changes, body.get("note", ""))
+    return jsonify(version)
+
+
+@app.get("/api/rules/versions")
+async def api_rule_versions():
+    gate = _auth_json()
+    if gate:
+        return gate
+    with get_db() as conn:
+        return jsonify({"items": rule_svc.list_versions(conn)})
+
+
+@app.get("/api/rules/verify")
+async def api_rules_verify():
+    gate = _auth_json()
+    if gate:
+        return gate
+    with get_db() as conn:
+        return jsonify(val_svc.verify_rule_versions(conn))
 
 
 @app.get("/api/fixtures")
